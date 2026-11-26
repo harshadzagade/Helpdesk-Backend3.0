@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { Op, ARRAY, INTEGER } = require('sequelize');
 const sequelize = require('../config/db');
+const { recordAuditLog } = require('../utils/auditLogger');
 
 let policyDepartmentColumnReady = false;
 const DEFAULT_POLICY_ROLES = ['admin', 'subadmin', 'engineer', 'user'];
@@ -131,6 +132,19 @@ exports.createPolicy = async (req, res) => {
       attachment: attachmentPath,
     });
 
+    await recordAuditLog({
+      req,
+      action: 'POLICY_CREATED',
+      entityType: 'POLICY',
+      entityId: policy.id,
+      newValue: {
+        policyName: policy.policyName,
+        assignRole: policy.assignRole,
+        departmentIds: policy.departmentIds,
+        attachment: policy.attachment,
+      },
+    });
+
     return res
       .status(201)
       .json({ message: 'Policy created successfully', data: policy });
@@ -216,6 +230,13 @@ exports.getPolicyById = async (req, res) => {
       return res.status(404).json({ message: 'Policy not found' });
     }
 
+    const oldValue = {
+      policyName: policy.policyName,
+      assignRole: policy.assignRole,
+      departmentIds: policy.departmentIds,
+      attachment: policy.attachment,
+    };
+
     if (!canViewPolicy(req.user, policy)) {
       return res.status(403).json({ message: 'You are not allowed to view this policy' });
     }
@@ -289,6 +310,20 @@ exports.updatePolicy = async (req, res) => {
 
     await policy.save();
 
+    await recordAuditLog({
+      req,
+      action: 'POLICY_UPDATED',
+      entityType: 'POLICY',
+      entityId: policy.id,
+      oldValue,
+      newValue: {
+        policyName: policy.policyName,
+        assignRole: policy.assignRole,
+        departmentIds: policy.departmentIds,
+        attachment: policy.attachment,
+      },
+    });
+
     return res
       .status(200)
       .json({ message: 'Policy updated successfully', data: policy });
@@ -319,6 +354,13 @@ exports.deletePolicy = async (req, res) => {
       return res.status(404).json({ message: 'Policy not found' });
     }
 
+    const oldValue = {
+      policyName: policy.policyName,
+      assignRole: policy.assignRole,
+      departmentIds: policy.departmentIds,
+      attachment: policy.attachment,
+    };
+
     // (optional) file delete karna ho to:
     // if (policy.attachment) {
     //   const filePath = path.join(__dirname, '..', policy.attachment);
@@ -326,6 +368,14 @@ exports.deletePolicy = async (req, res) => {
     // }
 
     await policy.destroy();
+
+    await recordAuditLog({
+      req,
+      action: 'POLICY_DELETED',
+      entityType: 'POLICY',
+      entityId: Number(id),
+      oldValue,
+    });
 
     return res.status(200).json({ message: 'Policy deleted successfully' });
   } catch (err) {

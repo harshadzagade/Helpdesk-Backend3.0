@@ -285,8 +285,8 @@ const processHod1RequestReminders = async (thresholds, now) => {
       ticket: request,
       reminderType: 'HOD1_PENDING',
       thresholds: reachedThresholds,
-      title: 'HOD1 Approval Reminder',
-      intro: `This request is waiting for HOD1 approval from the requester department.`,
+      title: 'Requester Department Approval Reminder',
+      intro: `This request is waiting for approval from the requester department.`,
       rows: [
         { label: 'Requester', value: fullNameOf(requester) },
         { label: 'Requester Department', value: deptNames.map((dept) => dept.department).join(', ') || 'N/A' },
@@ -319,8 +319,8 @@ const processHod2RequestReminders = async (thresholds, now) => {
       ticket: request,
       reminderType: 'HOD2_PENDING',
       thresholds: reachedThresholds,
-      title: 'HOD2 Approval Reminder',
-      intro: `This request is waiting for HOD2 approval from the target department.`,
+      title: 'Target Department Approval Reminder',
+      intro: `This request is waiting for approval from the target department.`,
       rows: [
         { label: 'Target Department', value: targetDept?.department || `ID: ${request.departmentId}` },
       ],

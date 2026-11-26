@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const Staff = require('../models/staff');
 const ArchiveStaff = require('../models/archiveStaff');
 const { emailEnabled, renderEmailLayout, sendMail } = require('../utils/mailer');
+const { recordAuditLog } = require('../utils/auditLogger');
 
 const ALLOWED_ROLES = ['superadmin', 'admin', 'subadmin', 'engineer', 'user'];
 
@@ -417,9 +418,26 @@ exports.updateStaffPermissions = async (req, res) => {
           ? toBool(req.body.canUploadPolicies)
           : target.canManagePolicies;
 
+    const oldValue = {
+      canManageExtensions: Boolean(target.canManageExtensions),
+      canManagePolicies: Boolean(target.canManagePolicies),
+    };
+
     target.canManageExtensions = canManageExtensionsValue;
     target.canManagePolicies = canManagePoliciesValue;
     await target.save();
+
+    await recordAuditLog({
+      req,
+      action: 'STAFF_PERMISSIONS_UPDATED',
+      entityType: 'STAFF',
+      entityId: target.id,
+      oldValue,
+      newValue: {
+        canManageExtensions: Boolean(target.canManageExtensions),
+        canManagePolicies: Boolean(target.canManagePolicies),
+      },
+    });
 
     return res.json({
       message: 'Staff permissions updated successfully',
@@ -446,10 +464,20 @@ exports.updateStaffContactExtension = async (req, res) => {
     const target = await Staff.findByPk(id);
     if (!target) return res.status(404).json({ message: 'Staff not found' });
 
+    const oldValue = { contactExtension: target.contactExtension };
     target.contactExtension = contactExtension === '' || contactExtension === null
       ? null
       : String(contactExtension).trim();
     await target.save();
+
+    await recordAuditLog({
+      req,
+      action: 'STAFF_EXTENSION_UPDATED',
+      entityType: 'STAFF',
+      entityId: target.id,
+      oldValue,
+      newValue: { contactExtension: target.contactExtension },
+    });
 
     return res.json({
       message: 'Contact extension updated successfully',
@@ -552,6 +580,7 @@ exports.updateStaffRoleScoped = async (req, res) => {
     const actorRole = String(actor.role).toLowerCase();
     const targetRole = String(target.role).toLowerCase();
     const targetDeptIds = normalizeIntArray(target.departmentIds);
+    const oldRoleValue = { role: targetRole };
 
     const validateUniqueHodRole = async () => {
       if (newRole === 'admin') {
@@ -577,6 +606,14 @@ exports.updateStaffRoleScoped = async (req, res) => {
       }
       target.role = newRole;
       await target.save();
+      await recordAuditLog({
+        req,
+        action: 'STAFF_ROLE_UPDATED',
+        entityType: 'STAFF',
+        entityId: target.id,
+        oldValue: oldRoleValue,
+        newValue: { role: target.role },
+      });
       return res.json({ message: 'Role updated', data: scrub(target) });
     }
 
@@ -616,6 +653,16 @@ exports.updateStaffRoleScoped = async (req, res) => {
 
     target.role = newRole;
     await target.save();
+
+    await recordAuditLog({
+      req,
+      action: 'STAFF_ROLE_UPDATED',
+      entityType: 'STAFF',
+      entityId: target.id,
+      departmentId: targetDeptIds[0] || null,
+      oldValue: oldRoleValue,
+      newValue: { role: target.role },
+    });
 
     return res.json({ message: 'Role updated', data: scrub(target) });
   } catch (err) {

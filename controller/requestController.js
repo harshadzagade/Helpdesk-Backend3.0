@@ -11,6 +11,7 @@ const path = require("path");
 const { buildTicketSubject, renderEmailLayout, sendMail } = require("../utils/mailer");
 const { buildTicketId } = require("../utils/ticketId");
 const { emitTicketReminderRefresh } = require("../utils/realtime");
+const { recordAuditLog } = require("../utils/auditLogger");
 
 /* ========================= HELPERS ========================= */
 
@@ -332,8 +333,8 @@ exports.createRequest = async (req, res) => {
           const emailSubject = ticketSubject;
 
           const emailHtml = renderEmailLayout({
-            title: "HOD1 Approval Required",
-            intro: `Dear ${hodName}, a new request ticket has been generated and needs your HOD1 approval.`,
+            title: "Requester Department Approval Required",
+            intro: `Dear ${hodName}, a new request ticket has been generated and needs approval from the requester department.`,
             rows: [
               { label: "Ticket ID", value: ticketId },
               { label: "Target Department", value: targetDeptName },
@@ -350,7 +351,7 @@ exports.createRequest = async (req, res) => {
           });
 
           return sendEmail(hod.email, emailSubject, emailHtml).catch((err) => {
-            console.error(`Failed to send HOD1 mail to ${hod.email}`, err);
+            console.error(`Failed to send requester department approval mail to ${hod.email}`, err);
           });
         });
 
@@ -376,7 +377,7 @@ exports.createRequest = async (req, res) => {
             const hodName = getStaffFullName(hod);
             const emailHtml = renderEmailLayout({
               title: "ERP Assignment Required",
-              intro: `Dear ${hodName}, this ID Card Printing request was auto-approved at HOD1 level and now needs ERP approval and assignment.`,
+              intro: `Dear ${hodName}, this ID Card Printing request was auto-approved by the requester department and now needs ERP approval and assignment.`,
               rows: [
                 { label: "Ticket ID", value: ticketId },
                 { label: "Target Department", value: targetDeptName },
@@ -387,13 +388,13 @@ exports.createRequest = async (req, res) => {
                 { label: "Description", value: description },
                 { label: "Location", value: location || "N/A" },
                 { label: "Raised By", value: `${staffName}${behalfBool ? ` (on behalf of ${behalfUserNameForMail})` : ""}` },
-                { label: "Auto Approval", value: "HOD1 auto-approved for ERP ID Card Printing" },
+                { label: "Auto Approval", value: "Requester department auto-approved for ERP ID Card Printing" },
               ],
               outro: "Please log in to MET Helpdesk to approve and assign this request.",
             });
 
             return sendEmail(hod.email, ticketSubject, emailHtml).catch((err) => {
-              console.error(`Failed to send HOD2 mail to ${hod.email}`, err);
+              console.error(`Failed to send target department approval mail to ${hod.email}`, err);
             });
           })
         );
@@ -409,7 +410,7 @@ exports.createRequest = async (req, res) => {
         { label: "Target Department", value: targetDeptName },
         { label: "Subject", value: subject },
         { label: "Status", value: newRequest.status },
-        { label: "Auto Approval", value: autoApproveHod1 ? "HOD1 auto-approved for ERP ID Card Printing" : null },
+        { label: "Auto Approval", value: autoApproveHod1 ? "Requester department auto-approved for ERP ID Card Printing" : null },
       ],
       outro: "Please use the same ticket ID for future communication so this request stays in one thread.",
     });
@@ -725,6 +726,19 @@ exports.forwardRequest = async (req, res) => {
 
     await request.save();
 
+    await recordAuditLog({
+      req,
+      action: "REQUEST_REQUESTER_DEPARTMENT_APPROVED",
+      entityType: "REQUEST",
+      entityId: request.id,
+      departmentId: commonDeptId,
+      newValue: {
+        status: request.status,
+        approvedById: staff.id,
+        comment: request.hod1Comment,
+      },
+    });
+
     if (roleLower(staff) === "subadmin") {
       await SubadminActivity.create({
         subadminId: staff.id,
@@ -768,7 +782,7 @@ exports.hod1ApproveRequest = async (req, res) => {
     if (!request) return res.status(404).json({ success: false, message: "Request not found" });
 
     if (request.hod1Approval) {
-      return res.status(400).json({ success: false, message: "HOD1 already approved this request." });
+      return res.status(400).json({ success: false, message: "Requester department has already approved this request." });
     }
 
     const requester = await Staff.findByPk(request.staffId);
@@ -785,7 +799,7 @@ exports.hod1ApproveRequest = async (req, res) => {
     if (!isHod1Role || !commonDeptId) {
       return res.status(403).json({
         success: false,
-        message: "You are not HOD1 for this requester department (admin/subadmin of requester dept required).",
+        message: "You are not an approver for the requester department (admin/subadmin of requester dept required).",
       });
     }
 
@@ -795,7 +809,7 @@ exports.hod1ApproveRequest = async (req, res) => {
       if (Number(activeDeptId) !== Number(commonDeptId)) {
         return res.status(403).json({
           success: false,
-          message: "Active department mismatch. Switch active department to requester department for HOD1 approval.",
+          message: "Active department mismatch. Switch active department to requester department for approval.",
         });
       }
     }
@@ -809,6 +823,20 @@ exports.hod1ApproveRequest = async (req, res) => {
     request.lastStatusChangedAt = new Date();
 
     await request.save();
+
+    await recordAuditLog({
+      req,
+      action: "REQUEST_TARGET_DEPARTMENT_APPROVED_ASSIGNED",
+      entityType: "REQUEST",
+      entityId: request.id,
+      departmentId: request.departmentId,
+      newValue: {
+        status: request.status,
+        approvedById: staff.id,
+        assignStaffId,
+        comment: request.hod2Comment,
+      },
+    });
 
     if (roleLower(staff) === "subadmin") {
       await SubadminActivity.create({
@@ -840,8 +868,8 @@ exports.hod1ApproveRequest = async (req, res) => {
           const emailSubject = buildTicketSubject(request.ticketId, request.subject);
 
           const emailHtml = renderEmailLayout({
-            title: "HOD2 Approval Required",
-            intro: `Dear ${hodName}, this request was approved by HOD1 (${staffName}) and now needs your HOD2 approval and engineer assignment.`,
+            title: "Target Department Approval Required",
+            intro: `Dear ${hodName}, this request was approved by the requester department (${staffName}) and now needs target department approval and staff assignment.`,
             rows: [
               { label: "Ticket ID", value: request.ticketId },
               { label: "Department", value: targetDept.department },
@@ -853,11 +881,11 @@ exports.hod1ApproveRequest = async (req, res) => {
               { label: "Location", value: request.location || "N/A" },
               { label: "Raised By", value: requesterName },
             ],
-            outro: "Please log in to MET Helpdesk to approve as HOD2 and assign an engineer.",
+            outro: "Please log in to MET Helpdesk to approve and assign staff.",
           });
 
           return sendEmail(hod.email, emailSubject, emailHtml).catch((err) =>
-            console.error(`Failed to send HOD2 mail to ${hod.email}`, err)
+            console.error(`Failed to send target department approval mail to ${hod.email}`, err)
           );
         });
 
@@ -871,12 +899,12 @@ exports.hod1ApproveRequest = async (req, res) => {
       reason: "request-hod1-approved",
     });
 
-    return res.status(200).json({ success: true, message: "HOD1 approval done successfully.", data: request });
+    return res.status(200).json({ success: true, message: "Requester department approval done successfully.", data: request });
   } catch (error) {
     console.error("Error hod1ApproveRequest:", error);
     return res.status(error.statusCode || 500).json({
       success: false,
-      message: error.message || "Failed to approve as HOD1",
+      message: error.message || "Failed to approve as requester department approver",
     });
   }
 };
@@ -893,10 +921,10 @@ exports.hod2ApproveRequest = async (req, res) => {
     if (!request) return res.status(404).json({ success: false, message: "Request not found" });
 
     if (!request.hod1Approval) {
-      return res.status(400).json({ success: false, message: "HOD1 approval is required before HOD2 approval." });
+      return res.status(400).json({ success: false, message: "Requester department approval is required before target department approval." });
     }
     if (request.hod2Approval) {
-      return res.status(400).json({ success: false, message: "HOD2 already approved this request." });
+      return res.status(400).json({ success: false, message: "Target department has already approved this request." });
     }
     if (!assignStaffId) {
       return res.status(400).json({ success: false, message: "assignStaffId is required (engineer/subadmin to assign)." });
@@ -908,7 +936,7 @@ exports.hod2ApproveRequest = async (req, res) => {
       if (Number(activeDeptId) !== Number(request.departmentId)) {
         return res.status(403).json({
           success: false,
-          message: "Active department mismatch. Switch active department to target department for HOD2 approval.",
+          message: "Active department mismatch. Switch active department to target department for approval.",
         });
       }
     }
@@ -920,7 +948,7 @@ exports.hod2ApproveRequest = async (req, res) => {
     if (!isHod2Role || !isTargetDeptHod) {
       return res.status(403).json({
         success: false,
-        message: "You are not HOD2 for this target department (admin/subadmin of target dept required).",
+        message: "You are not an approver for the target department (admin/subadmin of target dept required).",
       });
     }
 
@@ -952,6 +980,20 @@ exports.hod2ApproveRequest = async (req, res) => {
 
     await request.save();
 
+    await recordAuditLog({
+      req,
+      action: "REQUEST_REJECTED",
+      entityType: "REQUEST",
+      entityId: request.id,
+      departmentId: rejectionLevel === "HOD2" ? request.departmentId : commonDeptId,
+      newValue: {
+        status: request.status,
+        rejectedById: staff.id,
+        rejectedByLevel: rejectionLevel === "HOD2" ? "target_department" : "requester_department",
+        comment: request.rejectionComment,
+      },
+    });
+
     if (roleLower(staff) === "subadmin") {
       await SubadminActivity.create({
         subadminId: staff.id,
@@ -973,7 +1015,7 @@ exports.hod2ApproveRequest = async (req, res) => {
 
       const htmlEngineer = renderEmailLayout({
         title: "Request Assigned to You",
-      intro: `Dear ${assigneeName}, this request was approved by HOD2 (${hod2Name}) and assigned to you.`,
+      intro: `Dear ${assigneeName}, this request was approved by the target department (${hod2Name}) and assigned to you.`,
         rows: [
           { label: "Ticket ID", value: request.ticketId },
           { label: "Department", value: targetDept?.department || "N/A" },
@@ -1005,14 +1047,14 @@ exports.hod2ApproveRequest = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "HOD2 approval done and request assigned to staff.",
+      message: "Target department approval done and request assigned to staff.",
       data: request,
     });
   } catch (error) {
     console.error("Error hod2ApproveRequest:", error);
     return res.status(error.statusCode || 500).json({
       success: false,
-      message: error.message || "Failed to approve as HOD2",
+      message: error.message || "Failed to approve as target department approver",
     });
   }
 };
@@ -1058,7 +1100,7 @@ exports.rejectRequest = async (req, res) => {
     if (!isHod1ForRequester && !isHod2ForTarget) {
       return res.status(403).json({
         success: false,
-        message: "You are not HOD1/HOD2 for this request (admin/subadmin of requester or target dept required).",
+        message: "You are not an approver for the requester or target department.",
       });
     }
 
@@ -1070,14 +1112,14 @@ exports.rejectRequest = async (req, res) => {
         if (Number(activeDeptId) !== Number(request.departmentId)) {
           return res.status(403).json({
             success: false,
-            message: "Active department mismatch. Switch active department to target department for HOD2 rejection.",
+            message: "Active department mismatch. Switch active department to target department for rejection.",
           });
         }
       } else if (commonDeptId) {
         if (Number(activeDeptId) !== Number(commonDeptId)) {
           return res.status(403).json({
             success: false,
-            message: "Active department mismatch. Switch active department to requester department for HOD1 rejection.",
+            message: "Active department mismatch. Switch active department to requester department for rejection.",
           });
         }
       }
@@ -1114,9 +1156,11 @@ exports.rejectRequest = async (req, res) => {
       const requesterName = getStaffFullName(requester);
       const rejectorName = getStaffFullName(staff);
 
+      const rejectionLabel = rejectionLevel === "HOD2" ? "target department approver" : "requester department approver";
+
       const html = renderEmailLayout({
         title: "Request Rejected",
-        intro: `Dear ${requesterName}, your request was rejected by ${rejectionLevel} (${rejectorName}).`,
+        intro: `Dear ${requesterName}, your request was rejected by the ${rejectionLabel} (${rejectorName}).`,
         rows: [
           { label: "Ticket ID", value: request.ticketId },
           { label: "Department", value: targetDept?.department || "N/A" },
@@ -1124,7 +1168,7 @@ exports.rejectRequest = async (req, res) => {
           { label: "Status", value: request.status },
           { label: "Rejection Reason", value: request.rejectionComment },
         ],
-        outro: "If you believe this is incorrect, please contact your HOD or the helpdesk team.",
+        outro: "If you believe this is incorrect, please contact the helpdesk team.",
       });
 
       if (requester.email) {

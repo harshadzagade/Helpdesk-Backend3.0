@@ -843,7 +843,7 @@ exports.ticketReminderPopup = async (req, res) => {
                 });
                 const requesterDeptIds = deptIdsOf(requester).map(Number);
                 if (requesterDeptIds.some((deptId) => scopedDeptIds.includes(deptId))) {
-                    items.push(reminderTicketPayload(item, "Request", "Pending HOD 1 approval"));
+                    items.push(reminderTicketPayload(item, "Request", "Pending requester department approval"));
                 }
                 if (items.length >= limit) break;
             }
@@ -863,7 +863,7 @@ exports.ticketReminderPopup = async (req, res) => {
 
                 hod2Queue.forEach((item) => {
                     if (items.length < limit && !items.some((existing) => existing.id === item.id)) {
-                        items.push(reminderTicketPayload(item, "Request", "Pending HOD 2 approval"));
+                        items.push(reminderTicketPayload(item, "Request", "Pending target department approval"));
                     }
                 });
             }

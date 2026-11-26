@@ -22,6 +22,7 @@ const policyRoutes = require('./routes/policyRoutes');
 const SubadminActivityRoute = require('./routes/subAdminRoute');
 const dashboardRoutes = require("./routes/dashboardRoutes");
 const reportRoutes = require('./routes/reportRoutes');
+const auditLogRoutes = require('./routes/auditLogRoutes');
 
 
 
@@ -74,6 +75,7 @@ app.use('/api/policies', policyRoutes);
 app.use('/api/subadmin-activities', SubadminActivityRoute);
 app.use("/api/dashboard", dashboardRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/audit-logs', auditLogRoutes);
 
 const PORT = 5000;
 
